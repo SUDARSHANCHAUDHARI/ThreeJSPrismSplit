@@ -422,15 +422,23 @@ resize();
 let aimY = 0, aimTarget = 0;           // source height, as a fraction of the view height
 let angle = 0, angleTarget = 0;               // prism turn, radians
 let dragging = false, lastX = 0, lastTouch = -1e9;
+/* aim:start -- extracted and run by checks/aim-check.mjs; keep this marker pair */
 canvas.addEventListener('pointermove', (e) => {
   lastTouch = performance.now();
+  // A mouse has two states: hover aims the beam, drag turns the prism. Touch and pen have no
+  // hover at all -- a pointermove only ever arrives between pointerdown and pointerup, and
+  // pointerdown sets dragging -- so on a phone the aim branch could never run and the beam was
+  // stuck at whatever height it started. For those pointers one drag does both: sideways turns
+  // the prism, up and down aims.
   if (dragging) {
     angleTarget += ((e.clientX - lastX) / window.innerWidth) * Math.PI * 1.4;
     lastX = e.clientX;
-  } else {
+  }
+  if (!dragging || e.pointerType !== 'mouse') {
     aimTarget = THREE.MathUtils.clamp(0.5 - e.clientY / window.innerHeight, -0.4, 0.4);
   }
 });
+/* aim:end */
 canvas.addEventListener('pointerdown', (e) => {
   dragging = true; lastX = e.clientX; canvas.classList.add('dragging');
   canvas.setPointerCapture(e.pointerId);
