@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Prism Split</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@400;600&family=IBM+Plex+Mono:wght@400&display=swap">
+<style>
+[hidden] { display: none !important; }
+/* Layout: a dark concrete optics bench, full bleed; name and live readout top-left, one hint bottom-centre, one Spread control bottom-right. Single dark look by choice. */
+:root {
+  --room: #030306;
+  --ink: #e9e7f2;
+  --ink-dim: rgba(233, 231, 242, .55);
+  --chip: rgba(18, 17, 26, .66);
+  --edge: rgba(233, 231, 242, .14);
+  --accent: #ffffff;
+  --font-ui: "IBM Plex Sans Condensed", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-data: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--room); color: var(--ink); font-family: var(--font-ui); overflow: hidden; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+canvas.dragging { cursor: grabbing; }
+.hud { position: fixed; left: 16px; top: calc(16px + env(safe-area-inset-top, 0px)); display: grid; gap: 4px; pointer-events: none; }
+.hud h1 { margin: 0; font-size: .95rem; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; }
+.hud p { margin: 0; font-family: var(--font-data); font-size: .72rem; color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+.hint {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  max-width: calc(100% - 32px); margin: 0; font-size: .8rem; letter-spacing: .04em; color: var(--ink-dim); text-align: center; pointer-events: none;
+}
+.spread {
+  position: fixed; right: 16px; bottom: calc(44px + env(safe-area-inset-bottom, 0px));
+  display: grid; grid-template-columns: auto 120px 2.5em; align-items: center; gap: 8px;
+  padding: 8px 12px; border-radius: 10px; background: var(--chip); border: 1px solid var(--edge);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+}
+.spread label { font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-dim); }
+.spread input { width: 100%; accent-color: var(--accent); min-width: 0; }
+.spread output { font-family: var(--font-data); font-size: .72rem; text-align: right; font-variant-numeric: tabular-nums; }
+.spread input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 520px) { .spread { right: 16px; left: 16px; grid-template-columns: auto 1fr 2.5em; } .hint { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); } }
+.nogl { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; text-align: center; color: var(--ink-dim); }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="A glass prism on a concrete bench splitting a white beam into a rainbow that streaks across the concrete. Move the pointer to aim the light; drag to turn the prism."></canvas>
+<div class="hud">
+  <h1>Prism Split</h1>
+  <p id="readout">prism 0° · spread 400–700 nm</p>
+</div>
+<p class="hint">Move to aim the light · drag to turn the prism</p>
+<div class="spread">
+  <label for="spread">Spread</label>
+  <input id="spread" type="range" min="1" max="10" step="0.5" value="4">
+  <output for="spread" id="spread-v">4×</output>
+</div>
+<div class="nogl" id="nogl" hidden>This page needs WebGL. Turn on hardware acceleration in your browser, then reload.</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+/* optics:start — plain 2D ray optics, no three.js, so it can be tested on its own */
+const cross2 = (a, b) => a.x * b.y - a.y * b.x;
+const dot2 = (a, b) => a.x * b.x + a.y * b.y;
+const add2 = (a, b, s = 1) => ({ x: a.x + b.x * s, y: a.y + b.y * s });
+const norm2 = (a) => { const l = Math.hypot(a.x, a.y) || 1; return { x: a.x / l, y: a.y / l }; };
+
+// Equilateral triangle, counter-clockwise, centred on c, side s, turned by angle (radians).
+function prismVerts(c, s, angle) {
+  const r = s / Math.sqrt(3);
+  return [0, 1, 2].map((k) => {
+    const a = angle + Math.PI / 2 + k * (2 * Math.PI / 3);
+    return { x: c.x + Math.cos(a) * r, y: c.y + Math.sin(a) * r };
+  });
+}
+// Nearest edge hit of a ray (o, d) against the triangle; edge i runs from v[i] to v[i+1].
+function hitEdges(o, d, v) {
+  let best = null;
+  for (let i = 0; i < 3; i++) {
+    const a = v[i], e = { x: v[(i + 1) % 3].x - a.x, y: v[(i + 1) % 3].y - a.y };
+    const den = cross2(d, e);
+    if (Math.abs(den) < 1e-12) continue;
+    const ao = { x: a.x - o.x, y: a.y - o.y };
+    const t = cross2(ao, e) / den, u = cross2(ao, d) / den;
+    if (t > 1e-6 && u >= 0 && u <= 1 && (!best || t < best.t)) best = { t, i };
+  }
+  return best;
+}
+function outwardNormal(v, i) {
+  const a = v[i], b = v[(i + 1) % 3];
+  return norm2({ x: b.y - a.y, y: -(b.x - a.x) });   // CCW polygon: right-hand normal points out
+}
+// Snell's law. Returns the new direction, or null on total internal reflection.
+function refract(d, n, n1, n2) {
+  const nn = dot2(d, n) < 0 ? n : { x: -n.x, y: -n.y };
+  const eta = n1 / n2, cosi = -dot2(nn, d);
+  const k = 1 - eta * eta * (1 - cosi * cosi);
+  if (k < 0) return null;
+  return norm2(add2({ x: d.x * eta, y: d.y * eta }, nn, eta * cosi - Math.sqrt(k)));
+}
+const reflect = (d, n) => add2(d, n, -2 * dot2(d, n));
+// Cauchy's equation for crown glass; `spread` exaggerates dispersion so the fan is wide enough to see.
+const iorFor = (nm, spread) => 1.5 + (0.0042 * spread) / Math.pow(nm / 1000, 2);
+// Distance along (o, d) to the edge of a box.
+function toBox(o, d, box) {
+  const tx = d.x > 0 ? (box.x1 - o.x) / d.x : d.x < 0 ? (box.x0 - o.x) / d.x : Infinity;
+  const ty = d.y > 0 ? (box.y1 - o.y) / d.y : d.y < 0 ? (box.y0 - o.y) / d.y : Infinity;
+  return Math.max(0, Math.min(tx, ty));
+}
+// Trace one wavelength: into the prism, bounce inside on total internal reflection, out to the box edge.
+function trace(src, dir, v, n, box) {
+  const segs = [];
+  const h = hitEdges(src, dir, v);
+  if (!h) return { miss: true, segs: [[src, add2(src, dir, toBox(src, dir, box))]] };
+  let o = add2(src, dir, h.t);
+  const entry = o;
+  let d = refract(dir, outwardNormal(v, h.i), 1, n);
+  if (!d) return { miss: true, segs: [] };
+  for (let bounce = 0; bounce < 4; bounce++) {
+    const hi = hitEdges(o, d, v);
+    if (!hi) break;
+    const p = add2(o, d, hi.t);
+    segs.push([o, p]);
+    const nrm = outwardNormal(v, hi.i);
+    const out = refract(d, nrm, n, 1);
+    o = p;
+    if (out) { segs.push([p, add2(p, out, toBox(p, out, box))]); return { entry, segs, exitDir: out }; }
+    d = reflect(d, nrm);
+  }
+  return { entry, segs, exitDir: null };
+}
+// Visible wavelength to linear-ish RGB (after Dan Bruton), with intensity falling off at both ends.
+function wavelengthRGB(nm) {
+  let r = 0, g = 0, b = 0;
+  if (nm < 440) { r = -(nm - 440) / 60; b = 1; }
+  else if (nm < 490) { g = (nm - 440) / 50; b = 1; }
+  else if (nm < 510) { g = 1; b = -(nm - 510) / 20; }
+  else if (nm < 580) { r = (nm - 510) / 70; g = 1; }
+  else if (nm < 645) { r = 1; g = -(nm - 645) / 65; }
+  else { r = 1; }
+  const f = nm < 420 ? 0.3 + 0.7 * (nm - 380) / 40 : nm > 700 ? 0.3 + 0.7 * (780 - nm) / 80 : 1;
+  return [r * f, g * f, b * f];
+}
+// The prism stands on the bench: its back face (half the extrude depth plus the bevel) touches the concrete.
+const benchZ = (side) => -(side * 0.45 + side * 0.02) - 0.005;
+// Repeat a square photo of `tile` units over a w x h plane centred on the origin, so it keeps its size on any
+// screen and texture coordinate = world position / tile + 0.5 (the light wash on the bench uses the same rule).
+function tileRepeat(w, h, tile) {
+  const rx = w / tile, ry = h / tile;
+  return { rx, ry, ox: 0.5 - rx / 2, oy: 0.5 - ry / 2 };
+}
+/* optics:end */
+
+const canvas = document.getElementById('c');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+} catch (err) {
+  document.getElementById('nogl').hidden = false;
+  throw err;
+}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x030306);   // until the bench appears
+
+/* ---------- light: a real photographed dark studio ----------
+   Poly Haven "Studio Small 03" (CC0): a 360° HDR photo of a small studio hung with black curtains and lit by
+   one softbox. It is the only light on the bench and in the glass: the prism's faces mirror the softbox and the
+   dark curtains. We look straight down at the bench, so the room is tipped to put its ceiling toward the
+   camera (+z); the softbox then sits above the bench, toward the top of the screen. The lamps are turned down
+   to 6%, a dim room where the beam is the brightest thing. Artifacts do not serve .hdr files, so it travels as
+   base64 text and goes to RGBELoader as a blob. */
+scene.environmentRotation.x = Math.PI / 2;
+scene.environmentIntensity = 0.06;
+fetch('textures/studio_small_03_1k.hdr.b64.txt')
+  .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.text(); })
+  .then((b64) => {
+    const bin = Uint8Array.from(atob(b64.replace(/\s+/g, '')), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bin]));
+    new RGBELoader().load(url, (hdr) => {
+      hdr.mapping = THREE.EquirectangularReflectionMapping;
+      scene.environment = hdr;
+      URL.revokeObjectURL(url);
+    });
+  })
+  .catch((err) => console.error('Prism Split: textures/studio_small_03_1k.hdr.b64.txt did not load.', err));
+
+const CAM_Z = 12;
+const cam = new THREE.PerspectiveCamera(32, 1, 0.1, 80);
+cam.position.set(0, 0, CAM_Z);
+
+/* ---------- the bench: photographed brushed concrete under the prism ----------
+   Poly Haven "Brushed Concrete" (CC0): 2k colour, 1k normal (OpenGL) and 1k roughness maps. One 2.5 m tile
+   spans BENCH_TILE units, about one photo pixel per screen pixel. Opaque, so the prism refracts it. */
+const BENCH_TILE = 8;
+const texLoader = new THREE.TextureLoader();
+function concreteMap(file, srgb) {
+  const t = texLoader.load(`textures/${file}`, undefined, () => console.error(`Prism Split: textures/${file} did not load.`));
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const concreteMaps = [
+  concreteMap('brushed_concrete_diff_2k.jpg', true),
+  concreteMap('brushed_concrete_nor_gl_1k.jpg', false),
+  concreteMap('brushed_concrete_rough_1k.jpg', false),
+];
+const bench = new THREE.Mesh(
+  new THREE.PlaneGeometry(1, 1),
+  new THREE.MeshStandardMaterial({
+    map: concreteMaps[0], normalMap: concreteMaps[1], roughnessMap: concreteMaps[2], roughness: 1, metalness: 0,
+  }),
+);
+scene.add(bench);
+
+/* ---------- the prism: extruded glass triangle with a faint edge line ---------- */
+const prism = new THREE.Group();
+scene.add(prism);
+const prismMat = new THREE.MeshPhysicalMaterial({
+  color: 0xffffff, metalness: 0, roughness: 0.04, transmission: 1, thickness: 1.2, ior: 1.5,
+  clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 0.7, specularIntensity: 1,
+});
+const edgeMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false });
+let prismMesh = null, prismEdges = null;
+function buildPrism(side) {
+  if (prismMesh) { prism.remove(prismMesh, prismEdges); prismMesh.geometry.dispose(); prismEdges.geometry.dispose(); }
+  const v = prismVerts({ x: 0, y: 0 }, side, 0);
+  const shape = new THREE.Shape(v.map((p) => new THREE.Vector2(p.x, p.y)));
+  const depth = side * 0.9;
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: side * 0.02, bevelSize: side * 0.015, bevelSegments: 3 });
+  geo.translate(0, 0, -depth / 2);
+  prismMesh = new THREE.Mesh(geo, prismMat);
+  prismEdges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), edgeMat);
+  prism.add(prismMesh, prismEdges);
+}
+
+/* ---------- light: additive glowing strips, one instance per beam segment ---------- */
+const RAYS = 40;
+const beamMat = new THREE.ShaderMaterial({
+  uniforms: { uTime: { value: 0 } },
+  vertexShader: /* glsl */`
+    varying vec2 vUv;
+    varying vec3 vTint;
+    varying vec2 vWorld;
+    void main() {
+      vUv = uv;
+      vTint = instanceColor;
+      vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0);
+      vWorld = w.xy;
+      gl_Position = projectionMatrix * viewMatrix * w;
+    }
+  `,
+  fragmentShader: /* glsl */`
+    uniform float uTime;
+    varying vec2 vUv;
+    varying vec3 vTint;
+    varying vec2 vWorld;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float noise(vec2 p) {
+      vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+      return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+    }
+    void main() {
+      float a = (vUv.y - 0.5) * 2.0;
+      float core = exp(-a * a * 9.0);
+      float haze = exp(-a * a * 1.6) * 0.35;
+      // Dust in the air: slow drifting noise makes the beam read as light through haze.
+      float dust = 0.7 + 0.5 * noise(vWorld * 5.0 + vec2(uTime * 0.15, uTime * 0.05));
+      float ends = smoothstep(0.0, 0.015, vUv.x) * smoothstep(1.0, 0.97, vUv.x);
+      gl_FragColor = vec4(vTint * (core + haze) * dust * ends, 1.0);
+    }
+  `,
+  transparent: true,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  depthTest: false,
+  toneMapped: false,
+});
+const MAX_SEGS = 1 + RAYS * 6;
+const beams = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).translate(0.5, 0, 0), beamMat, MAX_SEGS);
+beams.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+beams.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SEGS * 3), 3);
+beams.frustumCulled = false;
+beams.renderOrder = 2;
+scene.add(beams);
+
+// Where the beam grazes the bench it lights a thin line on the concrete: the same strips, laid on the bench
+// and multiplied by the concrete's own colour, so the rainbow lands on the photo instead of floating over it.
+const washMat = new THREE.ShaderMaterial({
+  uniforms: { uMap: { value: concreteMaps[0] }, uTile: { value: BENCH_TILE } },
+  vertexShader: /* glsl */`
+    varying vec2 vUv;
+    varying vec3 vTint;
+    varying vec2 vWorld;
+    void main() {
+      vUv = uv;
+      vTint = instanceColor;
+      vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0);
+      vWorld = w.xy;
+      gl_Position = projectionMatrix * viewMatrix * w;
+    }
+  `,
+  fragmentShader: /* glsl */`
+    uniform sampler2D uMap;
+    uniform float uTile;
+    varying vec2 vUv;
+    varying vec3 vTint;
+    varying vec2 vWorld;
+    void main() {
+      float a = (vUv.y - 0.5) * 2.0;
+      float line = exp(-a * a * 6.0);
+      float ends = smoothstep(0.0, 0.015, vUv.x) * smoothstep(1.0, 0.97, vUv.x);
+      vec3 albedo = texture2D(uMap, vWorld / uTile + 0.5).rgb;   // same mapping as the bench
+      gl_FragColor = vec4(vTint * albedo * line * ends * 5.0, 1.0);
+    }
+  `,
+  transparent: true,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  depthTest: false,
+  toneMapped: false,
+});
+const wash = new THREE.InstancedMesh(beams.geometry, washMat, MAX_SEGS);
+wash.instanceMatrix = beams.instanceMatrix;   // shares the beam strips, filled once per frame
+wash.instanceColor = beams.instanceColor;
+wash.frustumCulled = false;
+wash.renderOrder = 1;
+scene.add(wash);
+
+// Soft glow where each colour reaches the edge of the room, plus one at the light source.
+const glowMat = new THREE.ShaderMaterial({
+  vertexShader: /* glsl */`
+    varying vec2 vUv; varying vec3 vTint;
+    void main() { vUv = uv; vTint = instanceColor; gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); }
+  `,
+  fragmentShader: /* glsl */`
+    varying vec2 vUv; varying vec3 vTint;
+    void main() { float r = length(vUv - 0.5) * 2.0; gl_FragColor = vec4(vTint * exp(-r * r * 4.0), 1.0); }
+  `,
+  transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false,
+});
+const glows = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), glowMat, RAYS + 1);
+glows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+glows.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array((RAYS + 1) * 3), 3);
+glows.frustumCulled = false;
+glows.renderOrder = 3;
+scene.add(glows);
+
+const WAVES = Array.from({ length: RAYS }, (_, i) => 400 + (300 * i) / (RAYS - 1));
+const WAVE_RGB = WAVES.map(wavelengthRGB);
+// Normalise so the colours add back up to white inside the prism.
+const rgbSum = WAVE_RGB.reduce((s, c) => [s[0] + c[0], s[1] + c[1], s[2] + c[2]], [0, 0, 0]);
+
+/* ---------- composer: bloom makes the light glow ---------- */
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, cam));
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.85, 0.55, 0.18);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+/* ---------- sizing ---------- */
+let view = { w: 1, h: 1 };
+let side = 1, beamW = 0.05;
+const box = { x0: 0, x1: 0, y0: 0, y1: 0 };
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  composer.setSize(w, h);
+  bloom.setSize(w, h);
+  cam.aspect = w / h;
+  cam.updateProjectionMatrix();
+  const vh = 2 * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * CAM_Z;
+  view = { w: vh * cam.aspect, h: vh };
+  side = Math.min(view.w * 0.26, view.h * 0.42);
+  beamW = side * 0.07;
+  // The bench sits under the prism and is cut 1.15 x the view so the camera's slow sway never shows its edge.
+  const bz = benchZ(side);
+  const bh = 2 * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * (CAM_Z - bz);
+  bench.position.z = bz;
+  bench.scale.set(bh * cam.aspect * 1.15, bh * 1.15, 1);
+  const rep = tileRepeat(bench.scale.x, bench.scale.y, BENCH_TILE);
+  for (const t of concreteMaps) { t.repeat.set(rep.rx, rep.ry); t.offset.set(rep.ox, rep.oy); }
+  wash.position.z = bz + 0.003;
+  box.x0 = -view.w * 0.52; box.x1 = view.w * 0.52; box.y0 = -view.h * 0.52; box.y1 = view.h * 0.52;
+  buildPrism(side);
+}
+window.addEventListener('resize', resize);
+resize();
+
+/* ---------- interaction ---------- */
+let aimY = 0, aimTarget = 0;           // source height, as a fraction of the view height
+let angle = 0, angleTarget = 0;               // prism turn, radians
+let dragging = false, lastX = 0, lastTouch = -1e9;
+canvas.addEventListener('pointermove', (e) => {
+  lastTouch = performance.now();
+  if (dragging) {
+    angleTarget += ((e.clientX - lastX) / window.innerWidth) * Math.PI * 1.4;
+    lastX = e.clientX;
+  } else {
+    aimTarget = THREE.MathUtils.clamp(0.5 - e.clientY / window.innerHeight, -0.4, 0.4);
+  }
+});
+canvas.addEventListener('pointerdown', (e) => {
+  dragging = true; lastX = e.clientX; canvas.classList.add('dragging');
+  canvas.setPointerCapture(e.pointerId);
+});
+const endDrag = () => { dragging = false; canvas.classList.remove('dragging'); };
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+
+const spreadInput = document.getElementById('spread');
+const spreadOut = document.getElementById('spread-v');
+let spread = Number(spreadInput.value);
+spreadInput.addEventListener('input', () => { spread = Number(spreadInput.value); spreadOut.textContent = spread + '×'; });
+const readout = document.getElementById('readout');
+
+/* ---------- per frame: trace every wavelength and lay the strips along the paths ---------- */
+const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), zAxis = new THREE.Vector3(0, 0, 1);
+const pos = new THREE.Vector3(), scl = new THREE.Vector3(), col = new THREE.Color();
+let segCount = 0, glowCount = 0;
+function putSeg(a, b, rgb, k, width) {
+  const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
+  if (len < 1e-5 || segCount >= MAX_SEGS) return;
+  q.setFromAxisAngle(zAxis, Math.atan2(dy, dx));
+  m4.compose(pos.set(a.x, a.y, 0), q, scl.set(len, width, 1));
+  beams.setMatrixAt(segCount, m4);
+  beams.setColorAt(segCount, col.setRGB(rgb[0] * k, rgb[1] * k, rgb[2] * k));
+  segCount++;
+}
+function putGlow(p, rgb, k, size) {
+  if (glowCount >= RAYS + 1) return;
+  m4.compose(pos.set(p.x, p.y, 0.01), q.identity(), scl.set(size, size, 1));
+  glows.setMatrixAt(glowCount, m4);
+  glows.setColorAt(glowCount, col.setRGB(rgb[0] * k, rgb[1] * k, rgb[2] * k));
+  glowCount++;
+}
+function lightUp() {
+  segCount = 0; glowCount = 0;
+  const center = { x: -view.w * 0.06, y: 0 };
+  const v = prismVerts(center, side, angle);
+  // Aim at the left face (edge v0 to v1), rising ~21.7°: minimum deviation for this glass, so the fan is clean.
+  // Aiming at the centre instead sends the beam into the base, where it reflects and the colours cancel out.
+  const target = { x: v[0].x + (v[1].x - v[0].x) * 0.55, y: v[0].y + (v[1].y - v[0].y) * 0.55 };
+  const beamAngle = THREE.MathUtils.degToRad(21.7) + aimY * 0.9;
+  const dir = { x: Math.cos(beamAngle), y: Math.sin(beamAngle) };
+  const back = (target.x - box.x0) / dir.x;
+  const src = { x: target.x - dir.x * back, y: target.y - dir.y * back };
+  putGlow(src, [1, 1, 1], 1.4, beamW * 9);
+  let entry = null;
+  for (let i = 0; i < RAYS; i++) {
+    const res = trace(src, dir, v, iorFor(WAVES[i], spread), box);
+    const rgb = WAVE_RGB[i];
+    if (res.miss) {
+      if (i === 0 && res.segs.length) putSeg(res.segs[0][0], res.segs[0][1], [1, 1, 1], 1.2, beamW);
+      continue;
+    }
+    entry = res.entry;
+    // Each colour carries 1/sum of the white, so all of them inside the glass add back to white.
+    const kIn = 1.1 / Math.max(rgbSum[0], rgbSum[1], rgbSum[2]);
+    res.segs.forEach((s, j) => {
+      const out = j === res.segs.length - 1 && res.exitDir;
+      putSeg(s[0], s[1], rgb, out ? kIn * 7 : kIn * 1.6, out ? beamW * 1.6 : beamW);
+      if (out) putGlow(s[1], rgb, kIn * 6, beamW * 10);
+    });
+  }
+  if (entry) putSeg(src, entry, [1, 1, 1], 1.25, beamW);
+  beams.count = segCount;
+  wash.count = segCount;
+  glows.count = glowCount;
+  beams.instanceMatrix.needsUpdate = true;
+  beams.instanceColor.needsUpdate = true;
+  glows.instanceMatrix.needsUpdate = true;
+  glows.instanceColor.needsUpdate = true;
+  prism.position.set(center.x, center.y, 0);
+  prism.rotation.z = angle;
+  readout.textContent = `prism ${Math.round(THREE.MathUtils.radToDeg(angle) % 360)}° · light ${THREE.MathUtils.radToDeg(beamAngle).toFixed(0)}° · n ${iorFor(700, spread).toFixed(3)}–${iorFor(400, spread).toFixed(3)}`;
+}
+
+const clock = new THREE.Clock();
+let t = 0;
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const still = reduceMotion.matches;
+  if (!still) t += dt;
+  // Idle for 5 s: the prism rocks gently on its own so the fan keeps sweeping.
+  if (!still && !dragging && performance.now() - lastTouch > 5000) angleTarget = Math.sin(t * 0.25) * 0.22;
+  const ease = still ? 1 : 1 - Math.exp(-dt * 7);
+  angle += (angleTarget - angle) * ease;
+  aimY += (aimTarget - aimY) * ease;
+  beamMat.uniforms.uTime.value = t;
+  // A slow sway shows the prism is a solid, not a flat triangle.
+  cam.position.x = Math.sin(t * 0.13) * 0.6;
+  cam.position.y = 0.35 + Math.sin(t * 0.09) * 0.25;
+  cam.lookAt(0, 0, 0);
+  lightUp();
+  composer.render();
+});
+</script>
+</body>
+</html>
