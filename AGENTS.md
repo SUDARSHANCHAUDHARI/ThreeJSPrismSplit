@@ -42,7 +42,12 @@ node hdr-check.mjs ../textures/studio_small_03_1k.hdr.b64.txt vendor/studio_smal
 node hdr-check.mjs ../textures/studio_small_03_1k.hdr.b64.txt ../textures/studio_small_03_1k.hdr.b64.txt   # control, exit 1: wrong original
 node optics-check.mjs ../index.html             # exit 0
 node optics-check.mjs ../index.html --control   # control, exit 1: Snell's law with the indices swapped
+node aim-check.mjs ../index.html                # exit 0: mouse hover aims, mouse drag turns only, touch and pen drag do both, clamp holds
+node aim-check.mjs ../index.html --control      # control, exit 1: the old else-branch handler cannot aim on touch
 ```
+
+`aim-check.mjs` runs the page's own pointermove handler, taken from between the `aim:start` and
+`aim:end` markers, against stub pointer events. Keep those two markers.
 
 A shader error does not show up in these checks. It only appears in the browser console, so serve the folder (`python3 -m http.server`) and ask the owner to confirm the render. Do not use browser automation, screenshots, recordings or traces unless the project owner explicitly authorizes that exact action in the current request.
 
@@ -58,7 +63,7 @@ A shader error does not show up in these checks. It only appears in the browser 
 
 Found by reading the code on 2026-11-12; nothing has been fixed. Parked until the owner finishes his manual test. Fix only what he confirms on screen. "Verified" means checked in the code and r170 source; the rest are reviewer findings or suspicions not yet seen in a browser.
 
-- Medium (verified): aiming is impossible on touch. `aimTarget` only updates on pointermove when not dragging, and touch pointermove only follows pointerdown, which sets dragging.
+- ~~Medium (verified): aiming is impossible on touch. `aimTarget` only updates on pointermove when not dragging, and touch pointermove only follows pointerdown, which sets dragging.~~ **Fixed 2026-12-04.** A mouse keeps its two states (hover aims, drag turns); touch and pen aim and turn in one drag, because they have no hover. Covered by `checks/aim-check.mjs`, which runs the real handler.
 - Flicker (verified): EdgesGeometry lines sit exactly on the prism faces and fight it for depth; EffectComposer target has no MSAA, so `antialias:true` does nothing and edges crawl.
 - Low: extra `bloom.setSize(w, h)` halves bloom resolution on high-DPI; `toneMapped:false` on beams has no effect under OutputPass.
 - Low: `RGBELoader().load` has no onError, so a failed HDR shows no message and the blob URL is never revoked.
