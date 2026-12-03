@@ -1,10 +1,18 @@
 # ThreeJSPrismSplit
 
+**Live demo:** https://prismsplit.sudarshantechlabs.com
+
 ![License: MIT](https://img.shields.io/badge/license-MIT-green) ![three.js r170](https://img.shields.io/badge/three.js-r170-black) ![WebGL](https://img.shields.io/badge/platform-WebGL-blue)
 
 > A glass prism in a dark room splitting a white beam into a ray-traced rainbow, rendered live with three.js.
 
 ThreeJSPrismSplit is a single-page WebGL piece. One beam of white light crosses a concrete bench in a dark studio, enters a glass prism and fans out into the spectrum. Move the pointer to change the beam's angle, drag to turn the prism, and widen the fan with the Spread control.
+
+## Screenshots
+
+![ThreeJSPrismSplit screenshot 1](screenshots/screenshot-1.jpg)
+![ThreeJSPrismSplit screenshot 2](screenshots/screenshot-2.jpg)
+![ThreeJSPrismSplit screenshot 3](screenshots/screenshot-3.jpg)
 
 ## Overview
 
@@ -57,6 +65,22 @@ Requirements: a current browser with WebGL 2, an internet connection, and a stat
 - Fonts: IBM Plex Sans Condensed and IBM Plex Mono from Google Fonts
 - HDRI and textures in `textures/`: [Studio Small 03](https://polyhaven.com/a/studio_small_03) and [Brushed Concrete](https://polyhaven.com/a/brushed_concrete) from [Poly Haven](https://polyhaven.com/) (CC0)
 - Node checks in `checks/` run against three.js r170 (MIT), fetched into `checks/vendor/` and not committed
+
+## Deployment
+
+Deployed to **Cloudflare Pages**, connected to this GitHub repo, at
+**https://prismsplit.sudarshantechlabs.com**. Every push to `main` deploys automatically.
+
+| Setting | Value |
+| --- | --- |
+| Production branch | `main` |
+| Framework preset | None |
+| Build command | (empty, there is no build) |
+| Build output directory | `/` |
+
+`_headers` adds the security headers. There is no `_redirects`: it is one page with no routes.
+
+**Visit counter.** `functions/api/visits.js` is a Cloudflare Pages Function at `/api/visits` (GET reads, POST adds one). The page counts one visit per browser per day and shows the total in the top-right corner. The count is stored in the shared D1 database `sudarshantechlabs-visits`, bound to the Pages project as `DB`, in the row `prismsplit`; the table creates itself. Without the binding, or on a local server, the counter simply stays hidden.
 
 ## License
 
