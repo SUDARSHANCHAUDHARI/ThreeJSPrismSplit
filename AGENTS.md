@@ -14,6 +14,9 @@ ThreeJSPrismSplit is a single static page, `index.html`, with no build step. Its
 - `scene.environmentRotation.x = Math.PI / 2` puts the photo's ceiling toward the camera (+z), so the softbox sits above the bench. `scene.environmentIntensity` stays low (0.06) so the beam is the brightest thing.
 - The bench uses `textures/brushed_concrete_diff_2k.jpg` (sRGB), `textures/brushed_concrete_nor_gl_1k.jpg` and `textures/brushed_concrete_rough_1k.jpg` (both linear). It sits at `benchZ(side)`, behind the prism's back face, and stays opaque. `textures/` holds exactly these four files.
 - The bench and the beam wash map the photo with the same rule, `tileRepeat()` with `BENCH_TILE`, so the rainbow lands on the concrete where it is drawn.
+- The prism's edge lines come from `EdgesGeometry` of its own mesh, so they lie exactly on its faces. `prismMat` therefore sets `polygonOffset` with a positive factor and units, pushing the faces back so the lines win the depth test. The offset must be on the faces: WebGL's polygon offset applies to filled triangles, so on a `LineSegments` material it would do nothing.
+- The composer's buffer is supplied by the page, with `samples: COMPOSER_SAMPLES` (4) and `HalfFloatType`. Every pass draws into that buffer and never into the canvas, so the renderer's `antialias: true` does nothing for the scene; dropping the supplied buffer takes all antialiasing away. Keep `HalfFloatType` for the bloom pass's headroom.
+- `resize()` sizes the composer and nothing else. `composer.setSize` already calls `setSize` on every pass with the device-pixel size, so a second `bloom.setSize(w, h)` in CSS pixels halves the bloom mips on any screen above pixel ratio 1.
 - `prefers-reduced-motion` stops the dust, the idle rocking and the camera sway.
 - When WebGL is unavailable, the page shows the `#nogl` message instead of a blank screen.
 - This is one of six ThreeJS glass pieces. Keep its dark optics-bench look distinct from the others.
@@ -32,6 +35,11 @@ Fetch the check dependencies into `checks/vendor/` (ignored by Git), from the re
 mkdir -p checks/vendor && curl -sSfo checks/vendor/three.module.js https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js
 curl -sSf https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/RGBELoader.js | sed "s|from 'three'|from './three.module.js'|" > checks/vendor/RGBELoader.js
 curl -sSfo checks/vendor/studio_small_03_1k.hdr https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/studio_small_03_1k.hdr
+for n in EffectComposer Pass ShaderPass MaskPass; do
+  curl -sSf "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/postprocessing/$n.js" \
+    | sed -e "s|from 'three'|from './three.module.js'|" -e "s|from '../shaders/CopyShader.js'|from './CopyShader.js'|" > "checks/vendor/$n.js"
+done
+curl -sSfo checks/vendor/CopyShader.js https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/shaders/CopyShader.js
 ```
 
 Then run each check and its control from `checks/`. `optics-check.mjs` runs the optics block against the known answers above, plus the bench and room-turn maths:
@@ -44,7 +52,12 @@ node optics-check.mjs ../index.html             # exit 0
 node optics-check.mjs ../index.html --control   # control, exit 1: Snell's law with the indices swapped
 node aim-check.mjs ../index.html                # exit 0: mouse hover aims, mouse drag turns only, touch and pen drag do both, clamp holds
 node aim-check.mjs ../index.html --control      # control, exit 1: the old else-branch handler cannot aim on touch
+node render-check.mjs ../index.html                    # exit 0: edge lines coincide with the faces and the faces are offset; the composer buffer has 4x MSAA; resize leaves the bloom size alone
+node render-check.mjs ../index.html --control          # control, exit 1: the polygon offset stripped, so the coincident lines fight the faces
+node render-check.mjs ../index.html --control-samples  # control, exit 1: the supplied buffer stripped, falling back to r170's default with no MSAA
 ```
+
+`render-check.mjs` builds the real `ExtrudeGeometry` and `EdgesGeometry` and the real `EffectComposer` — all CPU-side, no GPU needed — and runs the page's own optics block, prism section, composer section and `resize` body. Keep the `/* ---------- the prism:`, `/* ---------- light: additive`, `/* ---------- composer:` and `function resize() {` text it cuts on, and build the composer before adding any pass.
 
 `aim-check.mjs` runs the page's own pointermove handler, taken from between the `aim:start` and
 `aim:end` markers, against stub pointer events. Keep those two markers.
@@ -64,6 +77,7 @@ A shader error does not show up in these checks. It only appears in the browser 
 Found by reading the code on 2026-11-12; nothing has been fixed. Parked until the owner finishes his manual test. Fix only what he confirms on screen. "Verified" means checked in the code and r170 source; the rest are reviewer findings or suspicions not yet seen in a browser.
 
 - ~~Medium (verified): aiming is impossible on touch. `aimTarget` only updates on pointermove when not dragging, and touch pointermove only follows pointerdown, which sets dragging.~~ **Fixed 2026-12-04.** A mouse keeps its two states (hover aims, drag turns); touch and pen aim and turn in one drag, because they have no hover. Covered by `checks/aim-check.mjs`, which runs the real handler.
-- Flicker (verified): EdgesGeometry lines sit exactly on the prism faces and fight it for depth; EffectComposer target has no MSAA, so `antialias:true` does nothing and edges crawl.
-- Low: extra `bloom.setSize(w, h)` halves bloom resolution on high-DPI; `toneMapped:false` on beams has no effect under OutputPass.
+- ~~Flicker (verified): EdgesGeometry lines sit exactly on the prism faces and fight it for depth; EffectComposer target has no MSAA, so `antialias:true` does nothing and edges crawl.~~ **Fixed 2026-12-04, still to be confirmed on screen.** Both halves measured first: all 54 edge-line vertices are at distance exactly 0 from the mesh faces, and `new EffectComposer(renderer)` gives both its buffers `samples 0`. The prism material now offsets its polygons so the lines win the depth test, and the page supplies the composer buffer with `samples: 4`. Covered by `checks/render-check.mjs`, with `--control` and `--control-samples`. Whether the crawl is gone **on screen** is not settled: no check here rasterises anything.
+- ~~Low: extra `bloom.setSize(w, h)` halves bloom resolution on high-DPI~~ **Fixed 2026-12-04**, in the same PR, because it is one line inside the composer block that was being changed. `composer.setSize` already sizes every pass in device pixels. Covered by check 4 in `checks/render-check.mjs`.
+- Low: `toneMapped:false` on beams has no effect under OutputPass.
 - Low: `RGBELoader().load` has no onError, so a failed HDR shows no message and the blob URL is never revoked.

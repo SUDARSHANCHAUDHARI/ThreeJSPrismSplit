@@ -250,6 +250,14 @@ scene.add(prism);
 const prismMat = new THREE.MeshPhysicalMaterial({
   color: 0xffffff, metalness: 0, roughness: 0.04, transmission: 1, thickness: 1.2, ior: 1.5,
   clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 0.7, specularIntensity: 1,
+  /* The edge lines below are built by EdgesGeometry from this very geometry, so they lie exactly on
+     its surface. A line and a triangle do not interpolate depth identically, and the default
+     depthFunc is LessEqualDepth, so at equal depth the line passed in some pixels and failed in
+     others, changing with the camera -- the edges crawled and broke up. Nudging the faces back by
+     one depth unit lets the lines win everywhere. Offsetting the faces, not the lines, is the only
+     way round: WebGL's polygon offset applies to filled triangles, so it would do nothing on a
+     LineSegments material. Checked by checks/render-check.mjs. */
+  polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
 });
 const edgeMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false });
 let prismMesh = null, prismEdges = null;
@@ -383,7 +391,19 @@ const WAVE_RGB = WAVES.map(wavelengthRGB);
 const rgbSum = WAVE_RGB.reduce((s, c) => [s[0] + c[0], s[1] + c[1], s[2] + c[2]], [0, 0, 0]);
 
 /* ---------- composer: bloom makes the light glow ---------- */
-const composer = new EffectComposer(renderer);
+/* The composer's own buffer decides whether this page is antialiased at all. Every pass draws into
+   that buffer, never into the canvas, so `antialias: true` on the renderer above only ever covered
+   the final full-screen blit -- which has nothing to alias -- and the prism's edge lines were left
+   hard. r170's EffectComposer builds its default buffer as
+   `new WebGLRenderTarget(w, h, { type: HalfFloatType })`, and WebGLRenderTarget defaults `samples` to
+   0, so there was no MSAA anywhere in the chain. Passing the buffer in is the only way to ask for it.
+   renderTarget2 is `renderTarget.clone()` and RenderTarget.copy carries `samples`, so both buffers
+   get it, and `composer.setSize` resizes them without dropping it. Keep the HalfFloatType: the bloom
+   pass needs the headroom. Checked by checks/render-check.mjs. */
+const COMPOSER_SAMPLES = 4;
+const bufSize = renderer.getDrawingBufferSize(new THREE.Vector2());
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(
+  bufSize.x, bufSize.y, { type: THREE.HalfFloatType, samples: COMPOSER_SAMPLES }));
 composer.addPass(new RenderPass(scene, cam));
 const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.85, 0.55, 0.18);
 composer.addPass(bloom);
@@ -396,8 +416,10 @@ const box = { x0: 0, x1: 0, y0: 0, y1: 0 };
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false);
+  // composer.setSize already calls setSize on every pass with the device-pixel size (width x
+  // pixelRatio). Calling bloom.setSize again with CSS pixels undid that and halved the bloom mips
+  // on any screen with a pixel ratio above 1, which is what made the glow look soft on retina.
   composer.setSize(w, h);
-  bloom.setSize(w, h);
   cam.aspect = w / h;
   cam.updateProjectionMatrix();
   const vh = 2 * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * CAM_Z;
