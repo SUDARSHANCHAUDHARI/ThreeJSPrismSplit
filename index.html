@@ -211,6 +211,11 @@ fetch('textures/studio_small_03_1k.hdr.b64.txt')
       hdr.mapping = THREE.EquirectangularReflectionMapping;
       scene.environment = hdr;
       URL.revokeObjectURL(url);
+    }, undefined, (err) => {
+      // Without this the blob URL leaks and a bad decode is silent: the prism loses the softbox it
+      // reflects and nothing says why. The fetch's own .catch cannot see a RGBELoader failure.
+      URL.revokeObjectURL(url);
+      console.error('Prism Split: the studio HDR did not decode; the prism will not reflect the room.', err);
     });
   })
   .catch((err) => console.error('Prism Split: textures/studio_small_03_1k.hdr.b64.txt did not load.', err));
@@ -313,7 +318,14 @@ const beamMat = new THREE.ShaderMaterial({
   blending: THREE.AdditiveBlending,
   depthWrite: false,
   depthTest: false,
-  toneMapped: false,
+  /* No toneMapped: false here, or on the wash and glow materials below. r170 only applies a material's
+     own tone mapping when it is drawing to the canvas -- WebGLPrograms.getParameters reads
+     `if (material.toneMapped) { if (currentRenderTarget === null || ...) toneMapping = renderer.toneMapping; }`
+     -- and every pass of an EffectComposer draws into a render target. So no material here was ever
+     tone mapped at this stage, whatever the flag said, and OutputPass tone maps the finished image for
+     everything at once. Keeping the beams out of tone mapping is not possible in this pipeline: it
+     would need the beams drawn after OutputPass, which also takes them out of the bloom they rely on.
+     Checked by checks/tonemap-check.mjs. */
 });
 const MAX_SEGS = 1 + RAYS * 6;
 const beams = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).translate(0.5, 0, 0), beamMat, MAX_SEGS);
@@ -357,7 +369,7 @@ const washMat = new THREE.ShaderMaterial({
   blending: THREE.AdditiveBlending,
   depthWrite: false,
   depthTest: false,
-  toneMapped: false,
+  // No toneMapped: false; see the note on the beam material above.
 });
 const wash = new THREE.InstancedMesh(beams.geometry, washMat, MAX_SEGS);
 wash.instanceMatrix = beams.instanceMatrix;   // shares the beam strips, filled once per frame
@@ -376,7 +388,8 @@ const glowMat = new THREE.ShaderMaterial({
     varying vec2 vUv; varying vec3 vTint;
     void main() { float r = length(vUv - 0.5) * 2.0; gl_FragColor = vec4(vTint * exp(-r * r * 4.0), 1.0); }
   `,
-  transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false,
+  // No toneMapped: false; see the note on the beam material above.
+  transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false,
 });
 const glows = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), glowMat, RAYS + 1);
 glows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
