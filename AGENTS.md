@@ -6,6 +6,7 @@ ThreeJSPrismSplit is a single static page, `index.html`, with no build step. Its
 
 ## Behavior contracts
 
+- Owner approval of the current page is pending. Change the look only when the project owner asks, one part at a time.
 - The optics block between `optics:start` and `optics:end` stays plain JavaScript with no three.js, so it can be tested on its own.
 - Snell's law: 30° incidence from air into n = 1.5 gives 19.47°. Inside n = 1.5 at 50°, refraction returns `null` (total internal reflection).
 - At the default pose (prism 0°, beam 21.7°), violet leaves at a steeper angle than red, so there is a visible fan.
@@ -81,7 +82,7 @@ A shader error does not show up in these checks. It only appears in the browser 
 
 ## Open code-review findings (2026-11-12)
 
-Found by reading the code on 2026-11-12; nothing has been fixed. Parked until the owner finishes his manual test. Fix only what he confirms on screen. "Verified" means checked in the code and r170 source; the rest are reviewer findings or suspicions not yet seen in a browser.
+Found by reading the code on 2026-11-12. All items are struck through: fixed on 2026-12-04, with the fixes confirmed still present in the code on 2026-12-23. None has been confirmed on screen by the owner. Fix only what he confirms on screen. "Verified" means checked in the code and r170 source; the rest are reviewer findings or suspicions not yet seen in a browser.
 
 - ~~Medium (verified): aiming is impossible on touch. `aimTarget` only updates on pointermove when not dragging, and touch pointermove only follows pointerdown, which sets dragging.~~ **Fixed 2026-12-04.** A mouse keeps its two states (hover aims, drag turns); touch and pen aim and turn in one drag, because they have no hover. Covered by `checks/aim-check.mjs`, which runs the real handler.
 - ~~Flicker (verified): EdgesGeometry lines sit exactly on the prism faces and fight it for depth; EffectComposer target has no MSAA, so `antialias:true` does nothing and edges crawl.~~ **Fixed 2026-12-04, still to be confirmed on screen.** Both halves measured first: all 54 edge-line vertices are at distance exactly 0 from the mesh faces, and `new EffectComposer(renderer)` gives both its buffers `samples 0`. The prism material now offsets its polygons so the lines win the depth test, and the page supplies the composer buffer with `samples: 4`. Covered by `checks/render-check.mjs`, with `--control` and `--control-samples`. Whether the crawl is gone **on screen** is not settled: no check here rasterises anything.
