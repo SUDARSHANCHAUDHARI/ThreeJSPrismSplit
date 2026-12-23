@@ -6,7 +6,7 @@ ThreeJSPrismSplit is a single static page, `index.html`, with no build step. Its
 
 ## Behavior contracts
 
-- Owner approval of the current page is pending. Change the look only when the project owner asks, one part at a time.
+- The owner approved the current look on 2026-12-23. Change the look only when the project owner asks, one part at a time.
 - The optics block between `optics:start` and `optics:end` stays plain JavaScript with no three.js, so it can be tested on its own.
 - Snell's law: 30° incidence from air into n = 1.5 gives 19.47°. Inside n = 1.5 at 50°, refraction returns `null` (total internal reflection).
 - At the default pose (prism 0°, beam 21.7°), violet leaves at a steeper angle than red, so there is a visible fan.
